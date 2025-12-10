@@ -1,31 +1,58 @@
-// js/main.js (Completo)
+// ====================================================================
+// VARIABLES GLOBALES Y CONFIGURACIÓN
+// ====================================================================
+
 let listaEstudiantes = [];
 const DOCENTE_CLAVE = "DOCENTE2024"; // Clave simple de acceso
+let horaInicioClase = null;
+let cursoSeleccionado = null;
+let html5QrCode = null; // Instancia del escáner QR
 
+// Cursos fijos definidos para el sistema
+const CURSOS_FIJOS = [
+  "Innovación Tecnológica",
+  "Desarrollo de Proyectos Informáticos",
+  "Lógica de Programación",
+];
+
+// ====================================================================
+// INICIALIZACIÓN DE LA APLICACIÓN
+// ====================================================================
+
+/**
+ * Función que se ejecuta una vez que la API de Google Sheets está lista (llamada desde googleSheetsApi.js).
+ */
 function onGoogleApiLoaded() {
+  console.log("Iniciando la aplicación principal...");
   cargarDatosIniciales();
 }
 
+/**
+ * Carga la lista inicial de estudiantes desde Google Sheets.
+ */
 async function cargarDatosIniciales() {
   const contentDiv = document.getElementById("content");
   contentDiv.innerHTML = "<p>Obteniendo lista de estudiantes...</p>";
 
-  // Obtener los datos (función de googleSheetsApi.js)
-  listaEstudiantes = await obtenerEstudiantes();
+  listaEstudiantes = await obtenerEstudiantes(); // Función de googleSheetsApi.js
 
   if (listaEstudiantes.length > 0) {
+    console.log(`Se cargaron ${listaEstudiantes.length} estudiantes.`);
     mostrarPantallaAcceso();
   } else {
     contentDiv.innerHTML =
-      "<h2>Error de Datos</h2><p>No se encontraron estudiantes o la conexión falló.</p>";
+      '<h2>Error de Datos</h2><p>No se encontraron estudiantes. Revise la hoja "Estudiantes".</p>';
   }
 }
 
-// ----------------------------------------------------
-// Lógica de Vistas
-// ----------------------------------------------------
+// ====================================================================
+// GESTIÓN DE VISTAS Y ACCESO
+// ====================================================================
 
 function mostrarPantallaAcceso() {
+  // Asegurarse de detener cualquier escaneo activo al volver al inicio
+  detenerEscaneoQR(true);
+
   const contentDiv = document.getElementById("content");
   contentDiv.innerHTML = `
         <h2>Selecciona tu Perfil</h2>
@@ -36,18 +63,7 @@ function mostrarPantallaAcceso() {
     `;
 }
 
-function mostrarAccesoDocente() {
-  const contentDiv = document.getElementById("content");
-  contentDiv.innerHTML = `
-        <h2>Acceso Docente</h2>
-        <input type="password" id="docenteClave" placeholder="Ingresa la Clave">
-        <div class="button-group">
-            <button onclick="intentarLoginDocente()">Acceder</button>
-            <button style="background-color: #6c757d;" onclick="mostrarPantallaAcceso()">Volver</button>
-        </div>
-        <p id="mensajeDocente" style="color: red;"></p>
-    `;
-}
+// --- Vista Estudiante ---
 
 function mostrarAccesoEstudiante() {
   const contentDiv = document.getElementById("content");
@@ -62,43 +78,10 @@ function mostrarAccesoEstudiante() {
     `;
 }
 
-// ----------------------------------------------------
-// Lógica de Login
-// ----------------------------------------------------
-
-async function intentarLoginDocente() {
-  const claveIngresada = document.getElementById("docenteClave").value;
-  const mensajeDiv = document.getElementById("mensajeDocente");
-
-  if (claveIngresada === DOCENTE_CLAVE) {
-    mensajeDiv.style.color = "blue";
-    mensajeDiv.textContent = "Clave correcta. Iniciando sesión con Google...";
-
-    // ** Iniciar Sesión de Google para Escribir **
-    try {
-      // Se le pedirá al Docente que elija su cuenta y dé permisos
-      await gapi.auth2.getAuthInstance().signIn();
-
-      mensajeDiv.style.color = "green";
-      mensajeDiv.textContent =
-        "Autenticación con Google exitosa. Cargando vista Docente...";
-      mostrarVistaDocente();
-    } catch (error) {
-      mensajeDiv.style.color = "red";
-      mensajeDiv.textContent =
-        "Error: Debes iniciar sesión con una cuenta de Google para tomar asistencia.";
-      console.error("Error de autenticación Google:", error);
-    }
-  } else {
-    mensajeDiv.textContent = "Clave incorrecta. Intenta de nuevo.";
-  }
-}
-
 function intentarLoginEstudiante() {
   const dniIngresado = document.getElementById("estudianteDNI").value.trim();
   const mensajeDiv = document.getElementById("mensajeEstudiante");
 
-  // Buscar estudiante por DNI en la lista cargada
   const estudiante = listaEstudiantes.find((e) => e.DNI === dniIngresado);
 
   if (estudiante) {
@@ -106,13 +89,9 @@ function intentarLoginEstudiante() {
     mensajeDiv.textContent = `Bienvenido ${estudiante.Nombre}. Cargando tu QR...`;
     mostrarVistaEstudiante(estudiante);
   } else {
-    mensajeDiv.textContent = "DNI no encontrado. Verifica que esté registrado.";
+    mensajeDiv.textContent = "DNI no encontrado.";
   }
 }
-
-// ----------------------------------------------------
-// Vista Estudiante (Generación del QR)
-// ----------------------------------------------------
 
 function mostrarVistaEstudiante(estudiante) {
   const contentDiv = document.getElementById("content");
@@ -127,8 +106,7 @@ function mostrarVistaEstudiante(estudiante) {
         </div>
     `;
 
-  // Generar el código QR
-  // La librería espera el ID del div donde dibujarlo, y el texto a codificar.
+  // Generar el código QR (librería qrcode.js)
   new QRCode(document.getElementById("qr-code-display"), {
     text: estudiante.CodigoQR,
     width: 200,
@@ -139,28 +117,47 @@ function mostrarVistaEstudiante(estudiante) {
   });
 }
 
-// Las siguientes funciones se implementarán en fases posteriores
-function mostrarVistaDocente() {
-  document.getElementById("content").innerHTML =
-    '<h2>Vista Docente</h2><p>Aquí irá la selección de curso y el escáner (Fase 3).</p><button style="background-color: #6c757d;" onclick="mostrarPantallaAcceso()">Cerrar Sesión</button>';
+// --- Vista Docente y Flujo de Asistencia ---
+
+function mostrarAccesoDocente() {
+  const contentDiv = document.getElementById("content");
+  contentDiv.innerHTML = `
+        <h2>Acceso Docente</h2>
+        <input type="password" id="docenteClave" placeholder="Ingresa la Clave">
+        <div class="button-group">
+            <button onclick="intentarLoginDocente()">Acceder</button>
+            <button style="background-color: #6c757d;" onclick="mostrarPantallaAcceso()">Volver</button>
+        </div>
+        <p id="mensajeDocente" style="color: red;"></p>
+    `;
 }
 
-function mostrarReporteEstudiante(codigoQR) {
-  document.getElementById(
-    "content"
-  ).innerHTML = `<h2>Reporte de Asistencia</h2><p>Reporte para el código: ${codigoQR}. (Fase 4)</p><button style="background-color: #6c757d;" onclick="mostrarPantallaAcceso()">Cerrar Sesión</button>`;
+async function intentarLoginDocente() {
+  const claveIngresada = document.getElementById("docenteClave").value;
+  const mensajeDiv = document.getElementById("mensajeDocente");
+
+  if (claveIngresada === DOCENTE_CLAVE) {
+    mensajeDiv.style.color = "blue";
+    mensajeDiv.textContent = "Clave correcta. Iniciando sesión con Google...";
+
+    // ** OAuth 2.0: Pedir al Docente que inicie sesión para obtener permisos de escritura **
+    try {
+      await gapi.auth2.getAuthInstance().signIn();
+
+      mensajeDiv.style.color = "green";
+      mensajeDiv.textContent =
+        "Autenticación exitosa. Cargando vista Docente...";
+      mostrarVistaDocente();
+    } catch (error) {
+      mensajeDiv.style.color = "red";
+      mensajeDiv.textContent =
+        "Error: Debes iniciar sesión con tu cuenta de Google para tomar asistencia.";
+      console.error("Error de autenticación Google:", error);
+    }
+  } else {
+    mensajeDiv.textContent = "Clave incorrecta. Intenta de nuevo.";
+  }
 }
-
-// js/main.js (Funciones de la Vista Docente)
-let horaInicioClase = null;
-let cursoSeleccionado = null;
-
-// Obtener los cursos (simulado)
-const CURSOS_FIJOS = [
-  "Innovación Tecnológica",
-  "Desarrollo de Proyectos Informáticos",
-  "Lógica de Programación",
-];
 
 function mostrarVistaDocente() {
   const contentDiv = document.getElementById("content");
@@ -186,14 +183,13 @@ function mostrarVistaDocente() {
         </div>
         
         <div class="button-group" style="margin-top: 20px;">
-            <button onclick="detenerEscaneoQR()">Detener Escáner</button>
+            <button onclick="detenerEscaneoQR(false)">Detener Escáner</button>
             <button onclick="mostrarPantallaAcceso()" style="background-color: #dc3545;">Cerrar Sesión</button>
         </div>
     `;
   // Reiniciar variables
   horaInicioClase = null;
   cursoSeleccionado = null;
-  document.getElementById("btnIniciarSesion").disabled = false;
   document.getElementById("reader").style.display = "none";
 }
 
@@ -217,57 +213,59 @@ function iniciarSesionAsistencia() {
   iniciarEscaneoQR();
 }
 
-let html5QrCode = null;
+// ====================================================================
+// ESCANEO QR Y LÓGICA P/T
+// ====================================================================
 
 function iniciarEscaneoQR() {
   document.getElementById("reader").style.display = "block";
   const config = { fps: 10, qrbox: { width: 250, height: 250 } };
+  const scannerMessage = document.getElementById("scannerMessage");
+  scannerMessage.textContent = "Activando cámara...";
 
+  // Inicializa el escáner (librería html5-qrcode)
   html5QrCode = new Html5Qrcode("reader");
   html5QrCode
     .start(
-      { facingMode: "environment" }, // Preferir cámara trasera
+      { facingMode: "environment" }, // Prioriza la cámara trasera (móviles)
       config,
       qrCodeSuccessCallback,
       qrCodeErrorCallback
     )
     .catch((err) => {
-      document.getElementById(
-        "scannerMessage"
-      ).textContent = `Error al iniciar cámara: ${err}. Asegúrate de dar permisos.`;
+      scannerMessage.textContent = `Error al iniciar cámara. Asegúrate de dar permisos.`;
+      scannerMessage.style.color = "red";
       console.error("Error al iniciar cámara:", err);
     });
 }
 
-function detenerEscaneoQR() {
+function detenerEscaneoQR(volverAlInicio = true) {
   if (html5QrCode) {
     html5QrCode
       .stop()
       .then((ignore) => {
-        document.getElementById("scannerMessage").textContent =
-          "Escáner detenido.";
-        document.getElementById("reader").style.display = "none";
+        if (!volverAlInicio) {
+          document.getElementById("scannerMessage").textContent =
+            "Escáner detenido.";
+          document.getElementById("reader").style.display = "none";
+        }
       })
       .catch((err) => {
         console.error("Error al detener escáner:", err);
       });
+    html5QrCode = null;
   }
 }
 
-// ----------------------------------------------------
-// Lógica Central de Asistencia (P/T y Registro)
-// ----------------------------------------------------
-
 async function qrCodeSuccessCallback(decodedText, decodedResult) {
-  // 1. Detener escaneo brevemente para evitar registros duplicados
-  detenerEscaneoQR();
+  // Detener el escaneo inmediatamente para procesar el registro y evitar duplicados.
+  detenerEscaneoQR(false);
 
   const scannedCodigoQR = decodedText;
   const scannerMessage = document.getElementById("scannerMessage");
 
   if (!horaInicioClase || !cursoSeleccionado) {
-    scannerMessage.textContent =
-      "Error: La sesión de clase no ha sido iniciada por el docente.";
+    scannerMessage.textContent = "Error interno: La sesión no está activa.";
     scannerMessage.style.color = "red";
     setTimeout(iniciarEscaneoQR, 2000); // Reiniciar
     return;
@@ -280,53 +278,69 @@ async function qrCodeSuccessCallback(decodedText, decodedResult) {
   if (!estudiante) {
     scannerMessage.textContent = `Error: QR no válido (${scannedCodigoQR}).`;
     scannerMessage.style.color = "red";
-    setTimeout(iniciarEscaneoQR, 2000); // Reiniciar
+    setTimeout(iniciarEscaneoQR, 3000); // Reiniciar
     return;
   }
 
   const ahora = new Date();
-  // Diferencia en milisegundos
   const diffMs = ahora.getTime() - horaInicioClase.getTime();
-  // Umbral de 5 minutos en milisegundos
-  const UMBRAL_MS = 5 * 60 * 1000;
+  const UMBRAL_MS = 5 * 60 * 1000; // 5 minutos en milisegundos
 
   let estado = "P"; // Presente
-  let mensaje = `Registro de ${estudiante.Nombre}: `;
+  let mensaje = `✅ Registro de ${estudiante.Nombre}: `;
 
   if (diffMs > UMBRAL_MS) {
     estado = "T"; // Tarde
-    mensaje += `¡TARDE! (Registro: ${ahora.toLocaleTimeString()})`;
+    mensaje += `¡TARDE! (${Math.ceil(diffMs / 60000)} minutos tarde)`;
+    scannerMessage.style.color = "orange";
   } else {
-    mensaje += `Presente (Registro: ${ahora.toLocaleTimeString()})`;
+    mensaje += `Presente a tiempo.`;
+    scannerMessage.style.color = "green";
   }
 
   // 2. Preparar los datos para Google Sheets
   const registro = [
-    ahora.toLocaleDateString("es-PE"), // Formato DD/MM/AAAA
-    ahora.toLocaleTimeString("es-PE"), // Formato HH:MM:SS
+    ahora.toLocaleDateString("es-PE", {
+      day: "2-digit",
+      month: "2-digit",
+      year: "numeric",
+    }),
+    ahora.toLocaleTimeString("es-PE"),
     cursoSeleccionado,
     scannedCodigoQR,
     estudiante.DNI,
     estado,
   ];
 
-  // 3. Registrar en Google Sheets
-  const registroExitoso = await registrarAsistencia(registro); // Función de googleSheetsApi.js
+  // 3. Registrar en Google Sheets (función de googleSheetsApi.js)
+  const registroExitoso = await registrarAsistencia(registro);
 
   if (registroExitoso) {
     scannerMessage.textContent = mensaje;
-    scannerMessage.style.color = "green";
   } else {
+    // Esto indica que el token OAuth del docente pudo haber expirado o hay un problema de escritura
     scannerMessage.textContent =
-      "¡ERROR CRÍTICO! No se pudo guardar en Google Sheets. Reintente.";
+      "¡ERROR CRÍTICO! No se pudo guardar. Revise la sesión de Google.";
     scannerMessage.style.color = "red";
   }
 
-  // 4. Reiniciar el escáner después de un breve retraso
-  setTimeout(iniciarEscaneoQR, 3000);
+  // 4. Reiniciar el escáner
+  setTimeout(iniciarEscaneoQR, 4000);
 }
 
 function qrCodeErrorCallback(errorMessage) {
-  // Aquí puedes manejar errores de cámara/escaneo, pero lo dejaremos simple por ahora
+  // Ignorar la mayoría de los errores temporales del escáner para no saturar la consola.
   // console.log(`QR Error: ${errorMessage}`);
 }
+
+// ====================================================================
+// FASE 4 (MARCADORES DE POSICIÓN)
+// ====================================================================
+
+function mostrarReporteEstudiante(codigoQR) {
+  // Implementación en la Fase 4
+  const contentDiv = document.getElementById("content");
+  contentDiv.innerHTML = `<h2>Reporte de Asistencia</h2><p>Cargando reportes para el código: ${codigoQR}. (Función a desarrollar en Fase 4)</p><button style="background-color: #6c757d;" onclick="mostrarPantallaAcceso()">Cerrar Sesión</button>`;
+}
+
+// Pendiente: Implementar la función de Reporte Docente y Exportación.
